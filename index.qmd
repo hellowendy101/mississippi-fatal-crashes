@@ -1,0 +1,614 @@
+---
+title: "Fatal Crashes in Mississippi: Where to Focus Prevention"
+subtitle: "When, where, and why fatal crashes occur, 2020-2024. Prepared for the Mississippi Office of Highway Safety"
+author: "Jingwen Xiao"
+date: today
+format:
+  html:
+    embed-resources: true
+    toc: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(dplyr)
+library(ggplot2)
+library(usmap)
+library(sf)
+library(plotly)
+library(crosstalk)
+source("R/theme_project.R")
+
+# Turn a proportion into a percentage, e.g. 0.30 -> "30.0%"
+pct <- function(x) sprintf("%.1f%%", 100 * x)
+
+# Small, cleaned files made once by prep_data.R (the raw FARS files are too big for GitHub)
+state_rates <- read.csv("data/state_rates_2024.csv")
+hour_share  <- read.csv("data/hour_share.csv")
+ms_crashes  <- read.csv("data/ms_crashes.csv")
+road_stats  <- read.csv("data/road_stats.csv")
+notes       <- read.csv("data/notes.csv")
+ms_roads    <- readRDS("data/ms_roads.rds")
+
+# Numbers used in the opening text
+ms_rate   <- state_rates$rate[state_rates$STATENAME == "Mississippi"]
+low_state <- state_rates[which.min(state_rates$rate), ]
+times     <- ms_rate / low_state$rate
+```
+
+```{css}
+/* The brief's font stack for the whole page, including the filter boxes */
+body, .crosstalk-input, .crosstalk-input label {
+  font-family: "Source Sans 3", Arial, sans-serif;
+}
+```
+
+Millions of people drive home every evening, and most never think twice about it. But where you drive, and when, makes a real difference. In 2024, the state with the most fatal crashes per person had about **`r round(times)` times** as many as the state with the fewest.
+
+**So where are fatal crashes most common, and what can be done about them?**
+
+## 1. Mississippi has the highest fatal crash rate in the country
+
+```{r}
+#| label: fig-states
+#| fig-cap: "Fatal crashes per 100,000 residents by state, 2024. Mississippi is outlined."
+#| fig-width: 8
+#| fig-height: 5.5
+
+# Put each state into the brief's five fixed rate bins
+state_rates$rate_bin <- bin_rate(state_rates$rate)
+
+# Outline Mississippi so the reader finds the client's state right away
+ms_shape <- us_map(include = "MS")
+
+plot_usmap(data = state_rates, values = "rate_bin", color = "white") +
+  geom_sf(data = ms_shape, fill = NA, color = proj_col[["text"]],
+          linewidth = 0.9, inherit.aes = FALSE) +
+  scale_fill_rate() +
+  labs(
+    title    = "Mississippi has the highest fatal crash rate in the U.S.",
+    subtitle = "Fatal crashes per 100,000 residents by state, 2024",
+    caption  = paste0(
+      "Rate = fatal crashes in 2024 / 2024 resident population x 100,000.\n",
+      "Source: NHTSA Fatality Analysis Reporting System (FARS), 2024; ",
+      "U.S. Census Bureau population estimates, 2024."
+    )
+  ) +
+  theme_project() +
+  theme(axis.text = element_blank(), axis.title = element_blank(),
+        panel.grid = element_blank(), legend.title.position = "top")
+```
+
+Mississippi had **`r sprintf("%.1f", ms_rate)`** fatal crashes for every 100,000 residents in 2024, the highest of any state. 
+
+The rest of this page follows Mississippi: when its fatal crashes happen, on which roads, and why.
+
+
+## 2. Fatal crashes concentrate between 5 and 10 p.m.
+
+```{r}
+#| label: fig-hours
+#| fig-cap: "Share of Mississippi fatal crashes by hour of day, 2020-2024. The red section marks 5 to 10 p.m."
+#| fig-alt: "Animated line chart of Mississippi fatal crashes by hour. The line is low overnight, rises through the afternoon, turns red from 5 to 10 p.m., and peaks at 8 p.m."
+
+# ---- 1. Data: share of Mississippi crashes in each hour ----
+
+# Drop unknown hour (99), count crashes per hour, turn counts into shares.
+# Why: a share answers "what part of all crashes happen at this hour?"
+ms_hours <- ms_crashes |>
+  filter(HOUR != 99) |>
+  count(HOUR) |>
+  mutate(share = n / sum(n))
+
+# Numbers used on the chart and in the text below it.
+ms_peak    <- ms_hours |> slice_max(share, n = 1)              # busiest hour (whole row)
+ms_evening <- sum(ms_hours$share[ms_hours$HOUR %in% 17:21])    # 5 to 10 p.m. share
+
+# Turn an hour number into words, e.g. 20 -> "8 p.m."
+# Why: the callout reads better as "8 p.m." than "20".
+hour_lab <- function(h) {
+  ifelse(h == 0, "Midnight",
+  ifelse(h == 12, "Noon",
+  ifelse(h < 12, paste0(h, " a.m."), paste0(h - 12, " p.m."))))
+}
+
+red  <- proj_col[["highlight"]]   # peak hours
+dark <- proj_col[["text"]]        # all other hours
+
+# ---- 2. A function that draws one frame ----
+# t          = how far the line has reached (any number from 0 to 23,
+#              not just whole hours, which is what makes the motion smooth)
+# note_alpha = how visible the two notes are (0 = hidden, 1 = fully shown)
+
+draw_ms <- function(t, note_alpha = 0) {
+
+  # Where the tip of the line is right now, found between two hours.
+  head_y <- approx(ms_hours$HOUR, ms_hours$share, xout = t)$y
+
+  # Line so far: all whole hours before t, plus the moving tip.
+  shown <- bind_rows(
+    ms_hours |> filter(HOUR < t) |> select(HOUR, share),
+    tibble(HOUR = t, share = head_y)
+  )
+
+  # The part of the line inside 5 to 10 p.m. (gets the red color and fill).
+  peak_part <- filter(shown, HOUR >= 17, HOUR <= 21)
+
+  p <- ggplot(shown, aes(x = HOUR, y = share))
+
+  # Red fill under the peak part, then the red line on top of the dark line.
+  # Why: color sits on the data itself, so readers do not need to match
+  # a background band to the line.
+  if (nrow(peak_part) >= 2) {
+    p <- p + geom_ribbon(data = peak_part, aes(ymin = 0, ymax = share),
+                         fill = red, alpha = 0.15)
+  }
+  p <- p + geom_line(color = dark, linewidth = 1.1)
+  if (nrow(peak_part) >= 2) {
+    p <- p + geom_line(data = peak_part, color = red, linewidth = 1.6)
+  }
+
+  # While drawing: a dot on the moving tip (red when inside the peak).
+  if (note_alpha == 0) {
+    p <- p + annotate("point", x = t, y = head_y, size = 3,
+                      color = ifelse(t >= 17 & t <= 21, red, dark))
+  }
+
+  # After drawing: the two notes fade in.
+  # Why: the chart states its point, so readers do not have to work it out.
+  if (note_alpha > 0) {
+    p <- p +
+      # Mark the deadliest hour.
+      annotate("point", x = ms_peak$HOUR, y = ms_peak$share,
+               size = 3.5, color = red, alpha = note_alpha) +
+      annotate("text", x = ms_peak$HOUR - 0.4, y = ms_peak$share + 0.004,
+               hjust = 1, family = proj_font, size = proj_type$annotation / .pt,
+               color = dark, alpha = note_alpha,
+               label = paste0(hour_lab(ms_peak$HOUR), " is the deadliest hour (",
+                              scales::percent(ms_peak$share, accuracy = 0.1), ")")) +
+      # Share of crashes in the peak window, written inside the red fill.
+      annotate("text", x = 19, y = 0.012, hjust = 0.5, lineheight = 0.95,
+               family = proj_font, fontface = "bold",
+               size = proj_type$annotation / .pt,
+               color = red, alpha = note_alpha,
+               label = paste0("5 to 10 p.m.\n",
+                              scales::percent(ms_evening, accuracy = 0.1),
+                              " of crashes"))
+  }
+
+  p +
+    # Fixed axes so nothing jumps between frames.
+    scale_x_continuous(breaks = seq(0, 21, 3), labels = hour_lab(seq(0, 21, 3)),
+                       limits = c(0, 23), expand = expansion(mult = 0.02)) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1),
+                       limits = c(0, 0.08)) +
+    labs(title    = "Mississippi's fatal crashes peak between 5 and 10 p.m.",
+         subtitle = "Share of fatal crashes by hour of day, Mississippi, 2020-2024",
+         x = NULL, y = NULL,
+         caption  = "Source: NHTSA FARS 2020-2024. Crashes with unknown hour removed.") +
+    theme_project()
+}
+
+# ---- 3. Plan the frames ----
+
+# 140 frames to draw the line. The ease curve makes it start and end
+# a little slower than the middle, which looks more natural than a
+# constant speed.
+ease   <- function(u) (1 - cos(pi * u)) / 2
+draw_t <- 23 * ease(seq(0, 1, length.out = 140))
+
+fade_a <- seq(0.1, 1, length.out = 15)  
+hold_n <- 175                           
+
+# ---- 4. Draw all frames into one GIF ----
+# invisible() stops R from printing the file path on the page.
+gif_file <- "fig-hours.gif"
+
+invisible(gifski::save_gif({
+  for (t in draw_t) print(draw_ms(t))
+  for (a in fade_a) print(draw_ms(23, note_alpha = a))
+  for (i in seq_len(hold_n)) print(draw_ms(23, note_alpha = 1))
+}, gif_file = gif_file,
+   width = 990, height = 550, res = 110,   # 9 x 5 inches
+   delay = 0.04,                           # 25 frames per second
+   progress = FALSE))
+
+knitr::include_graphics(gif_file)
+```
+
+
+
+
+Fatal crashes in Mississippi are not spread evenly across the day. The 5 hours from 5 to 10 p.m. hold `r pct(ms_evening)` of all fatal crashes, and `r hour_lab(ms_peak$HOUR)` is the single deadliest hour. This chart shows when crashes happen, not how risky each hour is: more people are on the road in the evening, so some of the peak comes from more driving.
+
+These are shares of crashes, not risk. More people are on the road in the evening, and FARS does not record how much traffic there is each hour. Hour-to-hour bumps in Mississippi's line are partly noise: each hour has only about 100 to 200 crashes over five years.
+
+
+
+## 3. US-90 and I-10 have the most crashes per mile
+
+From 2020 to 2024, Mississippi had **`r format(nrow(ms_crashes), big.mark = ",")`** fatal crashes with a known location. Some highways have far more than others. But a long highway will have more crashes just because it is long, so I also divided each road's crashes by its length.
+
+```{r}
+#| label: fig-roads
+#| fig-cap: "Each dot is one of Mississippi's 10 roads with the most fatal crashes, 2020–2024. Red: US-90 and I-10."
+#| fig-width: 8
+#| fig-height: 5.5
+
+# The 10 roads with official lengths. Highlight the two with the most crashes per mile.
+top10 <- road_stats %>%
+  filter(!is.na(miles)) %>%
+  mutate(highlight = route %in% c("US-90", "I-10"),
+         dot_color = ifelse(highlight, proj_col[["highlight"]], proj_col[["context_gray"]]),
+         lab_color = ifelse(highlight, proj_col[["highlight"]], proj_col[["text_muted"]]))
+
+ggplot(top10, aes(x = crashes, y = per_100mi)) +
+  geom_point(aes(color = dot_color), size = ifelse(top10$highlight, 4.5, 3)) +
+  # Road names next to each dot; ggrepel moves labels so they don't overlap
+  ggrepel::geom_text_repel(aes(label = route, color = lab_color),
+                           family = proj_font, size = proj_type$axis / .pt,
+                           fontface = ifelse(top10$highlight, "bold", "plain"),
+                           point.padding = 0.4, seed = 3) +
+  # Two corner notes to help readers read the chart
+  annotate_project(x = 52, y = 92, label = "Short roads,\ncrashes packed close together") +
+  annotate_project(x = 158, y = 15, label = "Long roads,\ncrashes spread out", hjust = 1) +
+  scale_color_identity() +
+  scale_x_continuous(limits = c(40, 165)) +
+  scale_y_continuous(limits = c(0, 100)) +
+  labs(
+    title    = "US-90 and I-10 have the most fatal crashes per mile of road",
+    subtitle = "Fatal crashes per 100 miles vs. total fatal crashes, top 10 Mississippi highways, 2020-2024",
+    x = "Total fatal crashes, 2020–2024",
+    y = "Fatal crashes per 100 miles",
+    caption  = paste0(
+      "Per 100 miles = a road's fatal crashes / its state-maintained miles x 100. ",
+      "US-49 includes US-49E and US-49W.\n",
+      "Sources: NHTSA FARS, 2020–2024; MDOT, 2024 Public Roads Statistics."
+    )
+  ) +
+  theme_project()
+```
+
+**How to read it:** roads higher up have more fatal crashes per mile; roads farther right have more crashes in total. US-49 sits far right: it has the most crashes, `r top10$crashes[top10$route == "US-49"]`, but it runs over 400 miles. US-90 and I-10 sit at the top: each is under 80 miles long, yet they have **`r round(top10$per_100mi[top10$route == "US-90"])`** and **`r round(top10$per_100mi[top10$route == "I-10"])`** fatal crashes per 100 miles, about twice as many as US-49's `r round(top10$per_100mi[top10$route == "US-49"])`.
+
+Crashes per mile is still not risk: it does not account for how much traffic each road carries.
+
+US-49 has the most fatal crashes, `r top10$crashes[top10$route == "US-49"]`, but it runs over 400 miles. US-90 and I-10, which run along the Gulf Coast, are each under 80 miles long, yet they have **`r round(top10$per_100mi[top10$route == "US-90"])`** and **`r round(top10$per_100mi[top10$route == "I-10"])`** fatal crashes per 100 miles, about twice as many as US-49's `r round(top10$per_100mi[top10$route == "US-49"])`.
+
+Crashes per mile is still not risk: it does not account for how much traffic each road carries.
+
+## 4. Alcohol-involved crashes are more common on US-90 and I-10
+
+To pick the right countermeasure, MOHS also needs to know what is behind these crashes. FARS records whether police reported that a driver had been drinking, and whether a crash was speeding-related.
+
+```{r}
+#| label: fig-causes
+#| fig-cap: "Share of each road's fatal crashes involving a drinking driver or speeding, 2020–2024. Dashed line: Mississippi average. The number after each road is its total fatal crashes."
+#| fig-width: 9
+#| fig-height: 5
+
+# Statewide averages, used as the reference line in each panel
+state_drink   <- mean(ms_crashes$drinking == "Yes")
+state_speed   <- mean(ms_crashes$speeding == "Yes")
+state_unknown <- mean(ms_crashes$speeding == "Unknown")
+
+# One row per road per cause. The crash count is added to each road name,
+# so readers can see when a share is based on few crashes.
+causes <- top10 %>%
+  mutate(road_label = paste0(route, " (", crashes, ")"),
+         road_label = factor(road_label, levels = road_label[order(drinking_share)])) %>%
+  select(road_label, drinking_share, speeding_share) %>%
+  tidyr::pivot_longer(c(drinking_share, speeding_share), names_to = "cause", values_to = "share") %>%
+  mutate(cause = factor(cause, levels = c("drinking_share", "speeding_share"),
+                        labels = c("Alcohol-involved", "Speeding-related")))
+
+averages <- data.frame(
+  cause = factor(c("Alcohol-involved", "Speeding-related"),
+                 levels = c("Alcohol-involved", "Speeding-related")),
+  share = c(state_drink, state_speed)
+)
+
+ggplot(causes, aes(x = share, y = road_label, color = cause)) +
+  # Dashed line = statewide average; dots to its right are above average
+  geom_vline(data = averages, aes(xintercept = share),
+             linetype = "dashed", color = proj_col[["text_muted"]]) +
+  geom_text(data = averages, aes(x = share, y = Inf, label = "State average"),
+            vjust = -0.5, hjust = 0.5, size = proj_type$annotation / .pt,
+            family = proj_font, fontface = "italic", color = proj_col[["text_muted"]]) +
+  geom_point(size = 3.2) +
+  geom_text(aes(label = scales::percent(share, accuracy = 1)), hjust = -0.5,
+            family = proj_font, size = proj_type$annotation / .pt, show.legend = FALSE) +
+  facet_wrap(~ cause) +
+  # Brief's fixed cause colors: alcohol blue, speeding orange
+  scale_color_manual(values = pal_factor, guide = "none") +
+  scale_x_continuous(labels = scales::label_percent(accuracy = 1),
+                     limits = c(0, 0.36), expand = c(0, 0)) +
+  coord_cartesian(clip = "off") +
+  labs(
+    title    = "Alcohol involvement is above the state average on US-90 and I-10",
+subtitle = "Share of fatal crashes involving a drinking driver or speeding, top 10 highways, 2020-2024. Dashed line = state average",
+    x = "Share of the road's fatal crashes", y = NULL,
+    caption  = paste0(
+      "A crash counts if any driver in it was drinking (FARS DR_DRINK) or speeding (SPEEDREL).\n",
+      "Speeding is unknown for ", pct(state_unknown), " of crashes statewide, ",
+      "so speeding shares are a lower bound.\n",
+      "Source: NHTSA Fatality Analysis Reporting System (FARS), vehicle files 2020–2024."
+    )
+  ) +
+  theme_project() +
+  theme(panel.grid.major.y = element_blank(),
+        strip.text = element_text(face = "bold", hjust = 0, size = proj_type$axis + 1),
+        plot.margin = margin(20, 12, 12, 12))
+```
+
+Statewide, **`r pct(state_drink)`** of fatal crashes involved a drinking driver. On the two coastal highways, the share is much higher: **`r pct(top10$drinking_share[top10$route == "I-10"])`** on I-10 and **`r pct(top10$drinking_share[top10$route == "US-90"])`** on US-90. US-49, the road with the most crashes, is below average at `r pct(top10$drinking_share[top10$route == "US-49"])`. Speeding looks different: on most of these highways, the speeding share is at or below the state average, so speeding crashes are more spread across other roads. US-90 is the exception, at `r pct(top10$speeding_share[top10$route == "US-90"])`.
+
+Two cautions. These roads have only 50 to 160 crashes each, so a few crashes can move a share by several points. And the true shares are likely higher than shown: drivers who were never tested count as not drinking, and speeding is unknown for `r pct(state_unknown)` of crashes.
+
+```{css}
+/* The brief's font stack for the whole page, including the filter boxes */
+body, .crosstalk-input, .crosstalk-input label {
+  font-family: "Source Sans 3", Arial, sans-serif;
+}
+/* Filter title: bold, left-aligned */
+.crosstalk-input .control-label {
+  font-weight: bold;
+  display: block;
+  text-align: left;
+}
+/* Put each filter's options in a row, left-aligned */
+.crosstalk-input .crosstalk-options-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px 18px;
+}
+.crosstalk-input .checkbox-inline {
+  margin: 0 !important;
+  padding-left: 0;
+  white-space: nowrap;
+}
+.crosstalk-input .checkbox-inline input[type="checkbox"] {
+  position: static;
+  margin: 0 6px 0 0;
+}
+
+```
+
+## 5. Explore crashes by road, time, and cause
+
+Each dot below is one fatal crash in Mississippi from 2020 to 2024. Use the boxes to show only some crashes, for example evening crashes that involved a drinking driver.
+
+- **Hover** over a dot to see that crash. For the 10 roads with the most crashes, the box also shows the road's totals.
+- **Check a box** to show only those crashes. **Uncheck every box** to see all crashes again.
+- **Zoom** by dragging a box on the map; double-click to zoom back out.
+
+```{r}
+#| label: map-prep
+#| include: false
+
+# Turn an hour (0-23) into plain words for the hover box; 99 = unknown time
+hour_words <- function(h) {
+  case_when(h == 99 ~ "time unknown", h == 0 ~ "12 a.m.", h < 12 ~ paste0(h, " a.m."),
+            h == 12 ~ "12 p.m.", TRUE ~ paste0(h - 12, " p.m."))
+}
+
+points <- ms_crashes %>%
+  left_join(road_stats %>% select(route, crashes, per_100mi, evening_share,
+                                  drinking_share, speeding_share, speed_unknown),
+            by = "route") %>%
+  mutate(
+    id = as.character(row_number()),        # ID so crosstalk can match crashes across layers
+    time_group = case_when(HOUR %in% 17:21 ~ "5-10 p.m.",   # 17-21 = 5:00-9:59 p.m.
+                           HOUR == 99      ~ "Time unknown",
+                           TRUE            ~ "Other hours"),
+    # Hover text: this crash first, then the road's totals (top 10 roads only)
+    top_road = !is.na(per_100mi),
+    hover = paste0(
+      "<b>", route, "</b> · ", year, " · ", hour_words(HOUR),
+      "<br>Drinking: ", drinking, " · Speeding: ", speeding,
+      ifelse(top_road,
+             paste0("<br>――――――",
+                    "<br>", route, ", 2020–2024: ", crashes, " fatal crashes",
+                    "<br>Per 100 miles: ", round(per_100mi, 1),
+                    "<br>5–10 p.m.: ", pct(evening_share),
+                    "<br>Drinking: ", pct(drinking_share),
+                    " · Speeding: ", pct(speeding_share),
+                    " (unknown ", pct(speed_unknown), ")"),
+             "")
+    )
+  )
+
+# Mississippi map projection (EPSG:3814), same as Exercise 3, so the map isn't stretched
+xy <- points %>%
+  st_as_sf(coords = c("LONGITUD", "LATITUDE"), crs = 4326) %>%
+  st_transform(3814) %>%
+  st_coordinates()
+points$x <- xy[, 1]
+points$y <- xy[, 2]
+
+ms_counties <- us_map(regions = "counties", include = "MS") %>% st_transform(3814)
+
+# Turn label positions (longitude/latitude) into map coordinates
+to_map_xy <- function(lon, lat) {
+  st_coordinates(st_transform(st_as_sf(data.frame(lon, lat),
+                                       coords = c("lon", "lat"), crs = 4326), 3814))
+}
+
+# ---- Background drawings: county lines, state outline, highways ----
+# Drawn as plotly "shapes", not as layers, so crosstalk filters can't hide them.
+
+# Polygons (counties, state): one path per outline ring
+outline_shapes <- function(sf_obj, color, width) {
+  oxy <- as.data.frame(st_coordinates(st_cast(sf_obj, "MULTIPOLYGON")))
+  rings <- split(oxy, list(oxy$L1, oxy$L2, oxy$L3), drop = TRUE)   # ring, polygon, feature
+  lapply(rings, function(r) {
+    list(type = "path",
+         path = paste0("M", paste(r$X, r$Y, sep = ",", collapse = " L"), " Z"),
+         line = list(color = color, width = width),
+         fillcolor = "rgba(0,0,0,0)", layer = "below")
+  })
+}
+
+# Lines (highways): all pieces of one color in one path; "M" starts each new piece
+line_shape <- function(sf_lines, color, width) {
+  lxy <- as.data.frame(st_coordinates(st_cast(sf_lines, "MULTILINESTRING")))
+  pieces <- split(lxy, list(lxy$L1, lxy$L2), drop = TRUE)          # piece, feature
+  path <- paste(sapply(pieces, function(p)
+                  paste0("M", paste(p$X, p$Y, sep = ",", collapse = " L"))),
+                collapse = " ")
+  list(type = "path", path = path, line = list(color = color, width = width), layer = "below")
+}
+
+county_shapes <- outline_shapes(ms_counties, proj_col[["grid_light"]], 0.6)
+state_shape   <- outline_shapes(st_union(ms_counties), proj_col[["context_gray"]], 1.2)
+road_shapes   <- list(
+  line_shape(filter(ms_roads, !highlight), "#BFBFBF", 1.2),              # other highways: gray
+  line_shape(filter(ms_roads,  highlight), proj_col[["highlight"]], 3)   # US-90 and I-10: red
+)
+
+# Drawing order: counties, state outline, gray highways, red highways (red on top)
+map_shapes <- c(unname(county_shapes), unname(state_shape), road_shapes)
+
+# Fixed map extent, so the view doesn't zoom in when filters leave fewer dots
+bb <- st_bbox(ms_counties)
+```
+
+
+```{r}
+#| label: map-function
+#| include: false
+
+# Draws the interactive map. Red dots = crashes on the highlighted roads,
+# gray dots = all other crashes. Each color is its own layer so colors can't mix up;
+# both layers share one crosstalk group and IDs, so the filters move them together.
+build_map <- function(red_routes, red_label, labels = NULL, group) {
+
+  pts <- points %>%
+    mutate(main_road = ifelse(route %in% red_routes, red_label, "Other roads"))
+
+  shared_all  <- SharedData$new(pts, key = ~id, group = group)
+  shared_gray <- SharedData$new(filter(pts, main_road == "Other roads"), key = ~id, group = group)
+  shared_red  <- SharedData$new(filter(pts, main_road == red_label),     key = ~id, group = group)
+
+  # Road names next to their roads
+  annotations <- list()
+  if (!is.null(labels)) {
+    lab_xy <- to_map_xy(labels$lon, labels$lat)
+    annotations <- lapply(seq_len(nrow(labels)), function(i) {
+      list(x = lab_xy[i, 1], y = lab_xy[i, 2], text = paste0("<b>", labels$name[i], "</b>"),
+           showarrow = FALSE, font = list(color = labels$color[i], size = 13))
+    })
+  }
+
+  # plot_ly() directly, because ggplotly() fails on county borders with hidden axes.
+  # County lines and highways come from map_shapes (see map-prep), not from layers.
+  map <- plot_ly(height = 750) %>%
+    add_markers(data = shared_gray, x = ~x, y = ~y, name = "Other roads",
+                marker = list(color = proj_col[["context_gray"]], size = 4, opacity = 0.4),
+                text = ~hover, hoverinfo = "text") %>%
+    # Red last, so the main finding sits on top
+    add_markers(data = shared_red, x = ~x, y = ~y, name = red_label,
+                marker = list(color = proj_col[["highlight"]], size = 6, opacity = 0.9),
+                text = ~hover, hoverinfo = "text") %>%
+    layout(annotations = annotations,
+           shapes = map_shapes,                  # outlines and highways stay when filtering
+           margin = list(t = 10, b = 10, l = 0, r = 0),
+           xaxis = list(visible = FALSE, range = c(bb[["xmin"]], bb[["xmax"]])),
+           yaxis = list(visible = FALSE, range = c(bb[["ymin"]], bb[["ymax"]]),
+                        scaleanchor = "x"),      # keep the map's shape
+           font = list(family = proj_font, color = proj_col[["text"]]),
+           hoverlabel = list(bgcolor = "white", font = list(family = proj_font, size = 12)),
+           legend = list(orientation = "h", x = 0, y = 0),
+           plot_bgcolor = "white", paper_bgcolor = "white") %>%
+    config(displayModeBar = FALSE)
+
+  # Filters. No boxes checked = all crashes (the way back).
+  f_time  <- filter_checkbox(paste0(group, "_time"),  "Time of day",       shared_all, ~time_group, inline = TRUE)
+  f_drink <- filter_checkbox(paste0(group, "_drink"), "Drinking involved", shared_all, ~drinking,   inline = TRUE)
+  f_speed <- filter_checkbox(paste0(group, "_speed"), "Speeding-related",  shared_all, ~speeding,   inline = TRUE)
+
+  htmltools::tagList(bscols(widths = c(4, 4, 4), f_time, f_drink, f_speed), map)
+}
+```
+
+```{r}
+#| label: fig-interactive
+#| fig-cap: "Each dot is one fatal crash, 2020–2024. Red: US-90 and I-10, the two roads with the most fatal crashes per 100 miles. Gray lines: other interstates and U.S. highways."
+
+# Road labels: red for the main finding; the busiest roads in gray, for reference only
+main_labels <- data.frame(
+  name  = c("I-10", "US-90", "US-49", "I-55"),
+  lon   = c(-88.60, -88.75, -89.40, -89.60),
+  lat   = c( 30.55,  30.22,  31.95,  33.90),
+  color = c(proj_col[["highlight"]], proj_col[["highlight"]],
+            proj_col[["text_muted"]], proj_col[["text_muted"]])
+)
+
+# Red = most crashes per mile. No second color, so red has one meaning on the whole page.
+build_map(red_routes = c("US-90", "I-10"),
+          red_label  = "Crashes on US-90 or I-10 (most per mile)",
+          labels     = main_labels,
+          group      = "main")
+```
+
+## 6. Recommendations for the Mississippi Office of Highway Safety
+
+```{r}
+#| label: ending-numbers
+#| include: false
+
+# Mississippi's own evening share, to compare with the coastal roads
+ms_evening <- mean(ms_crashes$HOUR[ms_crashes$HOUR != 99] %in% 17:21)
+coast_evening <- road_stats %>% filter(route %in% c("I-10", "US-90"))
+```
+
+The data point to three things the Mississippi Office of Highway Safety (MOHS) could do with its enforcement and safety grants:
+
+1.  **Be on the road before 5 p.m.** Fatal crashes rise through the afternoon and peak from 5 to 10 p.m. every year. Patrols scheduled for the evening should start before the peak, not during it.
+2.  **Focus drunk-driving checks on the Gulf Coast.** I-10 and US-90 have the most fatal crashes per mile and the highest share involving a drinking driver. Crashes there are also spread more across the day: only `r pct(min(coast_evening$evening_share))` to `r pct(max(coast_evening$evening_share))` happen from 5 to 10 p.m., compared with `r pct(ms_evening)` statewide. So coastal checks should not be limited to evenings.
+3.  **Treat US-49 and I-55 differently.** They have the most crashes in total, but spread over hundreds of miles, and drinking is less common there. They may call for broader measures along the corridor rather than targeted checkpoints.
+
+These are starting points, not final answers. The numbers count crashes; they do not measure risk, because FARS does not record how much traffic each road carries. Several roads have fewer than 100 crashes, so small shifts can change their shares.
+
+## Data and methods
+
+**Client.** This is a portfolio project for a hypothetical client, the Mississippi Office of Highway Safety (MOHS).
+
+**Data.**
+
+- Crashes: NHTSA's Fatality Analysis Reporting System (FARS), a record of every crash on U.S. public roads where someone died within 30 days. Accident files 2020–2024 for crashes; vehicle files for drinking (`DR_DRINK`) and speeding (`SPEEDREL`). A crash counts as drinking- or speeding-related if any vehicle in it was.
+- Population: U.S. Census Bureau state estimates, 2024.
+- Road lengths: MDOT, *2024 Public Roads Statistics: Extent, Travel, and Designation*. US-49 includes US-49E and US-49W, because MDOT does not list them apart.
+
+**Methods notes.**
+
+- Each dot and count is one fatal crash, not one death.
+- `r pct(notes$pct_no_location)` of Mississippi crashes had no recorded location and are not mapped. `r pct(notes$pct_unknown_hour)` of U.S. crashes had no recorded hour.
+- Road names were cleaned so spellings of the same road ("I-55 SOUTH", "I-55") count as one. Ramps, frontage roads, and alternate routes such as US-45A are kept separate.
+- Drinking is probably undercounted, because untested drivers count as "No." Speeding is unknown for many crashes, so speeding shares are a lower bound.
+
+**Design.** All charts follow one design system: one red accent for the main finding, grays for context, fixed colors for causes (blue for alcohol, orange for speeding), and the same fonts throughout.
+
+**Code.** The raw FARS files are too large to share here. `prep_data.R` turns them into the small files this page reads.
+
+### AI use
+
+- I used Claude as a coding and writing assistant. All design choices and final decisions are mine. It helped me edit my writing to make it shorter and clearer, and helped me check FARS codes, such as which values mean "unknown."
+
+**How I designed the visuals.** 
+
+- I set the story order: a question most people can relate to, then Mississippi's rate, then when, where, and why, then what the state can do. I chose to measure roads by fatal crashes per 100 miles, using official MDOT road lengths I found, so long roads would not look worse just because they are long. I asked for highways to be drawn on the map, not only dots, so readers can see where crashes happen. I chose one color rule for the whole page: red marks what the reader should look at.
+
+**What I rejected or changed.** 
+
+- After peer review, Claude made the red bars in Figure 3 thicker. I did not use this, because readers still could not tell what red and dark gray meant. Instead, I combined total crashes and crashes per mile into one scatter plot with only US-90 and I-10 in red. Claude's first Figure 2 showed national data, which did not fit a Mississippi story, so I changed it to Mississippi only. I asked for a smoother animation and a longer pause at the end, and replaced the red background with color on the line itself. I also rewrote titles that read too casual for a policy audience, and added road names where Claude wrote only "Gulf Coast."
+
+
+------------------------------------------------------------------------

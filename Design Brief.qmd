@@ -1,0 +1,296 @@
+---
+title: "Design Brief: Fatal Crashes in Mississippi and the U.S."
+author: "Jingwen Xiao"
+format:
+  html:
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(dplyr)
+library(readxl)
+library(usmap)
+source("theme_project.R")
+```
+
+## 1. Context
+
+This portfolio analyzes fatal motor vehicle crashes using the National Highway Traffic Safety Administration's (NHTSA) Fatality Analysis Reporting System (FARS), 2020–2024. 
+
+My hypothetical client is the Mississippi Office of Highway Safety (MOHS), which decides how to spend federal NHTSA grants on impaired-driving, speeding, and seat-belt programs. The primary audience is MOHS program managers and leadership.
+
+The work amis to be authoritative and neutral, comparable across states and years (the same scales and bins every time), and actionable (titles that state the finding, with Mississippi always easy to find).
+
+
+
+## 2. Named Color System
+
+```{r}
+#| label: fig-palette
+#| fig-cap: "The project palette. Every color is defined once in the theme script."
+#| fig-width: 9
+#| fig-height: 6
+
+source("theme_project.R")
+
+make_swatch <- function(group, pal) {
+  data.frame(group = group,
+             name  = gsub("_", " ", names(pal)),
+             hex   = unname(pal),
+             pos   = seq_along(pal))
+}
+
+swatches <- rbind(
+  make_swatch("Core roles", proj_col),
+  make_swatch("Fatal crashes per 100,000 residents (sequential)", pal_rate),
+  make_swatch("Share of a year's fatal crashes (sequential)", pal_share),
+  make_swatch("Change, 2020 to 2024 (diverging)", pal_change),
+  make_swatch("Behavioral factors (categorical)", pal_factor),
+  make_swatch("Years", pal_year)
+)
+swatches$group <- factor(swatches$group, levels = unique(swatches$group))
+
+# white text on dark tiles, dark text on light tiles
+rgb_vals <- grDevices::col2rgb(swatches$hex) / 255
+lum <- 0.299 * rgb_vals[1, ] + 0.587 * rgb_vals[2, ] + 0.114 * rgb_vals[3, ]
+swatches$label_col <- ifelse(lum < 0.55, "white", "#1A1A1A")
+
+ggplot(swatches, aes(x = pos, y = 1)) +
+  geom_tile(aes(fill = hex), color = "#B3B3B3", linewidth = 0.3,
+            width = 0.96, height = 0.9) +
+  geom_text(aes(label = paste0(name, "\n", hex), color = label_col),
+            size = 2.7, lineheight = 0.9) +
+  scale_fill_identity() +
+  scale_color_identity() +
+  facet_wrap(~ group, ncol = 1) +
+  theme_void() +
+  theme(strip.text = element_text(hjust = 0, face = "bold", size = 10,
+                                  margin = margin(t = 6, b = 3)))
+```
+
+**Core roles.** Near-black text on white. *Context gray* marks everything that is not the point of a chart; *grid light* is for gridlines. *Highlight* red is reserved for Mississippi or a chart's single finding. *Missing* gray is always labeled "No data."
+
+**Domain palettes** (@fig-palette):
+
+- **Rate per 100,000 residents:** five yellow-to-red bins ("hotter means worse"); the top bin matches the highlight.
+- **Share of a year's crashes:** five blues, kept apart from the warm rate scale so a *share* is never mistaken for a *rate*.
+- **Change, 2020–2024:** purple for decreases, orange for increases. I break the red/green convention because it fails for common color blindness.
+- **Behavioral factors:** fixed colors and order; "Unknown" is light gray.
+- **Years:** grays for 2020–2023, highlight for 2024.
+
+**Color-vision check** (@fig-cvd). Every sequential step differs in lightness, so the scales survive all three simulations. The check changed two colors: "Unknown" was lightened to #E0E0E0 because it matched "Unrestrained" under deuteranopia and protanopia, and missing data uses #D9D9D9 because the lowest rate bin looks white under tritanopia. Because the 2024 red resembles the 2023 gray under protanopia, year lines are also labeled directly.
+
+```{r}
+#| label: fig-cvd
+#| fig-cap: "The same palettes simulated for deuteranopia, protanopia, and tritanopia (colorspace package)."
+#| fig-width: 9
+#| fig-height: 5
+
+colorspace::swatchplot(
+  list(
+    "Core roles"         = unname(proj_col),
+    "Rate per 100,000"   = unname(pal_rate),
+    "Share of year"      = unname(pal_share),
+    "Change 2020-2024"   = unname(pal_change),
+    "Behavioral factors" = unname(pal_factor),
+    "Years"              = unname(pal_year)
+  ),
+  cvd = c("deutan", "protan", "tritan")
+)
+```
+
+## 3. Typography
+
+I use one typeface family to keep the look plain and authoritative. Font stack: Source Sans 3 → Arial → sans-serif. Source Sans 3 is free (Google Fonts) and stays legible at small sizes; Arial is installed on almost every Windows and Mac computer; "sans" is R's built-in default, so the code never breaks. The theme script checks which fonts are installed and uses the first one available (this document rendered in **`r proj_font`**).
+
+| Element | Size | Treatment |
+|---|---|---|
+| Title | 15 pt | Bold; a full sentence that states the finding |
+| Subtitle | 11 pt | Regular; the measure, unit, and years |
+| Axis text and direct labels | 10 pt | Regular, near-black |
+| Annotations | 9 pt | Italic, dark gray; placed next to the data they explain |
+| Caption and source | 8 pt | Regular, dark gray; data source and denominator |
+
+```{r}
+#| label: fig-type
+#| fig-cap: "Type sample: every level of the hierarchy in one chart (2024 values from Visualization Exercise 1)"
+#| fig-width: 7
+#| fig-height: 3.8
+
+type_sample <- data.frame(
+  state = c("Mississippi", "New Mexico", "Arkansas", "Wyoming", "Alabama"),
+  rate  = c(23.04, 17.74, 17.71, 17.36, 17.35)
+)
+type_sample$state <- factor(type_sample$state, levels = rev(type_sample$state))
+type_sample$bar_color <- ifelse(type_sample$state == "Mississippi",
+                                proj_col[["highlight"]], proj_col[["context_gray"]])
+
+ggplot(type_sample, aes(x = rate, y = state)) +
+  geom_col(aes(fill = bar_color), width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f", rate)), hjust = -0.2,
+            family = proj_font, size = proj_type$axis / .pt,
+            color = proj_col[["text"]]) +
+  annotate_project(x = 26, y = 5, label = "5.3 more per 100,000\nthan any other state") +
+  scale_fill_identity() +
+  scale_x_continuous(limits = c(0, 35), expand = c(0, 0)) +
+  labs(
+    title    = "Mississippi has the highest fatal crash rate in the U.S.",
+    subtitle = "Fatal crashes per 100,000 residents, five highest states, 2024",
+    x = NULL, y = NULL,
+    caption  = "Source: NHTSA Fatality Analysis Reporting System (FARS), 2024; U.S. Census Bureau population estimates, 2024."
+  ) +
+  theme_project() +
+  theme(panel.grid = element_blank(), axis.text.x = element_blank())
+```
+
+
+
+## 4. Chart Conventions
+
+**1. Rates use same-year population.** Cross-state comparisons show fatal crashes per 100,000 residents, using Census population for the same year, stated in the subtitle. 
+- Why: states differ greatly in size. 
+- Forbids: raw counts in maps or rankings; mismatched years.
+
+**2. Crashes and deaths are never mixed.** Each chart names its unit: fatal crashes (FARS accident file) or deaths (person file). 
+- Why: one crash can kill several people. 
+- Forbids: calling crash counts "deaths"; both units on one axis.
+
+**3. Mississippi is the only accent.** Mississippi gets the highlight; peer states (Alabama, Arkansas, Louisiana, Tennessee) and the U.S. are context gray. 
+- Why: MOHS readers should find their state in five seconds. 
+- Forbids: rainbow state colors; two accents in one chart.
+
+**4. Maps use the same five bins.** The breaks (8, 11, 14, 17) live in the theme script; missing values read "No data." 
+- Why: maps must compare across years, and hard-coded limits once hid Rhode Island. 
+- Forbids: continuous gradients, per-chart breaks, limits that drop states.
+
+**5. Time patterns show every hour, every year.** Hour and weekday charts show each hour's share of that year's crashes, for all years 2020–2024. - Why: the peak hour shifts on tiny differences (5.9% to 6.2%), and MOHS should schedule enforcement on stable patterns. 
+- Forbids: peak-only charts; single-year claims.
+
+**6. Behavioral factors use FARS definitions and keep "Unknown."** Captions name the FARS variable (e.g., `SPEEDREL`). 
+- Why: restraint use is often unrecorded, and dropping unknowns inflates the shares MOHS cites for grants. 
+- Forbids: dropping unknown cases; homemade definitions.
+
+## 5. Restyle
+
+The data and the claim are the same as in Visualization Exercise 1; only the design changes.
+
+```{r}
+#| label: restyle-data
+#| include: false
+
+# Same data preparation as Visualization Exercise 1
+fars <- read.csv("2024accident.csv")
+
+fatal_crashes_2024 <- fars %>%
+  group_by(STATENAME) %>%
+  summarise(Fatal_Crashes = n(), .groups = "drop")
+
+pop <- read_excel("2024Population.xlsx", range = "A10:G60", col_names = FALSE) %>%
+  select(...1, ...7) %>%
+  rename(STATENAME = ...1, Pop_2024 = ...7) %>%
+  mutate(STATENAME = sub("^\\.", "", STATENAME))
+
+state_fatal_rate_2024 <- fatal_crashes_2024 %>%
+  left_join(pop, by = "STATENAME") %>%
+  mutate(
+    Fatal_Crashes_per_100k = Fatal_Crashes / Pop_2024 * 100000,
+    state = case_when(STATENAME == "District of Columbia" ~ "DC",
+                      TRUE ~ state.abb[match(STATENAME, state.name)])
+  )
+```
+
+```{r}
+#| label: fig-before
+#| fig-cap: "Before: the original figure."
+#| fig-width: 8
+#| fig-height: 5
+
+plot_usmap(
+  data = state_fatal_rate_2024,
+  values = "Fatal_Crashes_per_100k"
+) +
+  scale_fill_gradient(
+    name = "Fatal Crashes per 100,000",
+    low = "#A9CBE0",
+    high = "#3F668A",
+    limits = c(4.32, 23.04)
+  ) +
+  labs(title = "Fatal Crashes per 100,000 Residents by State, 2024") +
+  theme(
+    plot.title = element_text(size = 16, color = "#555555"),
+    legend.position = "bottom"
+  )
+```
+
+```{r}
+#| label: fig-after
+#| fig-cap: "After: the same data rebuilt with the project's theme script."
+#| fig-width: 8
+#| fig-height: 5.5
+
+state_fatal_rate_2024$rate_bin <- bin_rate(state_fatal_rate_2024$Fatal_Crashes_per_100k)
+
+# Outline for Mississippi (works with both old and new versions of usmap)
+ms_shape <- usmap::us_map(include = "MS")
+ms_layer <- if (inherits(ms_shape, "sf")) {
+  geom_sf(data = ms_shape, fill = NA, color = proj_col[["text"]],
+          linewidth = 0.9, inherit.aes = FALSE)
+} else {
+  geom_polygon(data = ms_shape, aes(x = x, y = y, group = group),
+               fill = NA, color = proj_col[["text"]], linewidth = 0.9,
+               inherit.aes = FALSE)
+}
+
+plot_usmap(data = state_fatal_rate_2024, values = "rate_bin", color = "white") +
+  ms_layer +
+  scale_fill_rate() +
+  labs(
+    title    = "Mississippi has the highest fatal crash rate in the U.S.",
+    subtitle = "Fatal crashes per 100,000 residents by state, 2024 (Mississippi outlined)",
+    caption  = paste0(
+      "Rate = fatal crashes in 2024 / 2024 resident population x 100,000.\n",
+      "Source: NHTSA Fatality Analysis Reporting System (FARS), 2024; ",
+      "U.S. Census Bureau population estimates, 2024."
+    )
+  ) +
+  theme_project() +
+  theme(
+    axis.text  = element_blank(),
+    axis.title = element_blank(),
+    panel.grid = element_blank(),
+    legend.title.position = "top"
+  )
+```
+
+**Revision memo.** The data (2024 FARS fatal crashes divided by 2024 Census population) and the claim (Mississippi has the highest rate) are unchanged. Each design change traces to the brief:
+
+1. **The title states the finding** (Typography). "Figure 2: Fatal Crashes per 100,000…" became "Mississippi has the highest fatal crash rate in the U.S.," and the measure moved to the subtitle, so MOHS readers get the point from the title alone.
+2. **Five fixed bins replace a light-to-dark blue gradient** (Convention 4; rate palette). The old blues were too similar to tell the top and bottom states apart. Yellow-to-red bins make each state's group readable from the legend, and the same bins will be reused in every future map.
+3. **Mississippi is outlined** (Convention 3). It shares the top bin with five other states, so the outline makes the client's state findable immediately.
+4. **The formula and source are on the chart** (Convention 1; "authoritative and neutral"). The old figure had neither, so it could not stand alone if shared.
+5. **The project font, left-aligned title, and muted caption** come from `theme_project()`; state borders are white so the colors, not the outlines, carry the information.
+
+**Change from grading feedback (kept separate).** In the original, the hard-coded limits `c(4.32, 23.04)` started just above Rhode Island's rate, so Rhode Island appeared gray, as if data were missing. The new scale has no hand-set limits: every state falls into a bin.
+
+
+## 6. AI Use Statement
+1. I used Claude (Anthropic) to draft the theme script (`R/theme_project.R`), palettes, and edit my English text. 
+
+2. I pasted render errors and screenshots back for debugging.
+
+3. What I rejected:
+- AI generated Figure 3 with no decimal, which I think it will be better to keep one decimal. 
+- I also found that the draft memo said Mississippi shared the top bin with four states; the rendered map showed five, so I corrected it.
+
+4. Verification: 
+- I rendered after every step; ran the colorspace color-vision simulation and changed the "Unknown" color since it did not match the color Figure 1 in the beginning, so I corrected it.
+- In Figure 3, I checked 23.04 − 17.74 = 5.3 by hand; 
+- I confirmed Rhode Island now has a color after restyle.
+- Also sourced theme script in a fresh R session
+
