@@ -1,0 +1,53 @@
+# Fatal Crashes in Mississippi: Where to Focus Prevention
+
+**Live site:** https://hellowendy101.github.io/mississippi-fatal-crashes/
+
+Mississippi has the highest fatal crash rate of any U.S. state. This project uses five years of federal crash data (2020-2024) to show when, where, and why fatal crashes happen in Mississippi, and where the Mississippi Office of Highway Safety can focus enforcement. It was built for PPOL 5202 (Data Visualization for Data Science) at Georgetown University, Fall 2026.
+
+## Main findings
+
+- Mississippi had 23.0 fatal crashes per 100,000 residents in 2024, the highest of any state.
+- Nearly 3 in 10 fatal crashes happen between 5 and 10 p.m.
+- US-90 and I-10 on the Gulf Coast have the most fatal crashes per mile of road.
+- Between 9 p.m. and 4 a.m., fatal crashes are twice as likely to involve a drinking driver.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `index.qmd` | The story page (text, charts, and interactive map) |
+| `index.html` | The finished page, shown on the live site |
+| `prep_data.R` | Cleans the raw data and saves small files to `data/` |
+| `R/theme_project.R` | Shared colors, fonts, and chart style |
+| `data/` | Cleaned data used by `index.qmd` |
+| `data-raw/` | Raw data (not in this repo because the files are large; see below) |
+
+## How to reproduce
+
+**Option A: rebuild the page only.** The cleaned data is already in `data/`. Open `index.qmd` in RStudio and click Render.
+
+**Option B: rebuild everything from raw data.**
+
+1. Download the FARS national CSV files for 2020 to 2024 from NHTSA: https://www.nhtsa.gov/file-downloads?p=nhtsa/downloads/FARS/
+   Each year has a file named like `FARS2024NationalCSV.zip`. From each one, take `accident.csv` and `vehicle.csv`.
+2. Download state population estimates (table NST-EST2024-POP) from the U.S. Census Bureau: https://www.census.gov/data/tables/time-series/demo/popest/2020s-state-total.html
+3. Create a folder named `data-raw/` and save the files with these names:
+   - `2020accident.csv` to `2024accident.csv`
+   - `2020vehicle.csv` to `2024vehicle.csv`
+   - `2024Population.xlsx`
+4. Run `prep_data.R`. It writes the cleaned files to `data/`. Highway lines are downloaded automatically with the `tigris` package, so an internet connection is needed.
+5. Open `index.qmd` and click Render.
+
+Road lengths for crashes per 100 miles come from the Mississippi Department of Transportation's 2024 Public Roads Statistics and are typed into `prep_data.R`.
+
+## R packages
+
+dplyr, tidyr, ggplot2, ggrepel, scales, readxl, sf, usmap, tigris, plotly, crosstalk, htmltools, gifski, knitr
+
+Install them with:
+
+    install.packages(c("dplyr", "tidyr", "ggplot2", "ggrepel", "scales", "readxl", "sf", "usmap", "tigris", "plotly", "crosstalk", "htmltools", "gifski", "knitr"))
+
+## Author
+
+Jingwen Xiao

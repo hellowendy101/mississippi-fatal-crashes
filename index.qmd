@@ -380,6 +380,71 @@ body, .crosstalk-input, .crosstalk-input label {
 }
 
 ```
+```{r}
+#| label: fig-alcohol-hours
+#| fig-cap: "Mississippi fatal crashes by hour of day and alcohol involvement, 2020-2024. The axis starts at 6 a.m. so the night hours sit together."
+#| fig-alt: "Bar chart of fatal crashes by hour from 6 a.m. to 5 a.m. Each bar shows crashes with a drinking driver in red and other crashes in gray. The red part is largest from 9 p.m. to 4 a.m."
+
+# ---- 1. Hour order and the night window ----
+# Start the axis at 6 a.m. so 9 p.m. to 4 a.m. sits together on the right.
+# Why: starting at midnight would split the night into two ends of the chart.
+hour_order <- c(6:23, 0:5)
+night      <- c(21:23, 0:3)   # 9 p.m. to 4 a.m. (7 hours)
+
+red  <- proj_col[["highlight"]]
+gray <- proj_col[["context_gray"]]
+
+# ---- 2. Count crashes by hour and alcohol involvement ----
+known <- ms_crashes |> filter(HOUR != 99)   # drop unknown hour
+
+alc_hours <- known |>
+  count(HOUR, drinking) |>
+  mutate(
+    HOUR = factor(HOUR, levels = hour_order),
+    # "No" listed first so it stacks on top; the red part sits on the
+    # baseline, which makes its height easy to compare across hours.
+    drinking = factor(drinking, levels = c("No", "Yes"),
+                      labels = c("No drinking driver", "Drinking driver involved"))
+  )
+
+# ---- 3. Numbers for the text below ----
+alc_night_rate <- mean(known$drinking[known$HOUR %in% night] == "Yes")   # alcohol share at night
+alc_day_rate   <- mean(known$drinking[!known$HOUR %in% night] == "Yes")  # alcohol share rest of day
+night_all      <- mean(known$HOUR %in% night)                             # night share of all crashes
+night_alc      <- mean(known$HOUR[known$drinking == "Yes"] %in% night)    # night share of alcohol crashes
+
+# Height of the tallest bar, used to place the bracket above the bars.
+bar_top <- max(count(known, HOUR)$n)
+
+# ---- 4. Chart ----
+ggplot(alc_hours, aes(x = HOUR, y = n, fill = drinking)) +
+  geom_col(width = 0.8) +
+  # Bracket over 9 p.m. to 4 a.m. (bar positions 16 to 22 in hour_order).
+  # Why: names the window the text talks about, without a background band.
+  annotate("segment", x = 15.6, xend = 22.4,
+           y = bar_top * 1.08, yend = bar_top * 1.08,
+           color = red, linewidth = 0.6) +
+  annotate("text", x = 19, y = bar_top * 1.14, label = "9 p.m. to 4 a.m.",
+           family = proj_font, fontface = "bold",
+           size = proj_type$annotation / .pt, color = red) +
+  scale_fill_manual(values = c("No drinking driver" = gray,
+                               "Drinking driver involved" = red)) +
+  # Label every 3 hours, same style as Figure 2.
+  scale_x_discrete(breaks = as.character(c(6, 9, 12, 15, 18, 21, 0, 3)),
+                   labels = c("6 a.m.", "9 a.m.", "Noon", "3 p.m.",
+                              "6 p.m.", "9 p.m.", "Midnight", "3 a.m.")) +
+  scale_y_continuous(limits = c(0, bar_top * 1.2),
+                     expand = expansion(mult = c(0, 0))) +
+  labs(title = "Late-night fatal crashes are twice as likely to involve alcohol",
+       subtitle = "Mississippi fatal crashes by hour of day, 2020-2024",
+       x = NULL, y = "Fatal crashes", fill = NULL,
+       caption  = "Source: NHTSA FARS 2020-2024. A crash counts as alcohol-involved if any driver had been drinking.") +
+  theme_project() +
+  theme(legend.position = "top", legend.justification = "left")
+```
+
+Alcohol follows a different clock than total crashes. @fig-hours shows that most fatal crashes happen in the early evening, but alcohol-involved crashes peak later. Between 9 p.m. and 4 a.m., `r pct(alc_night_rate)` of fatal crashes involved a drinking driver, about twice the rate during the rest of the day (`r pct(alc_day_rate)`). These 7 hours hold `r pct(night_all)` of all fatal crashes but `r pct(night_alc)` of alcohol-involved ones. For DUI enforcement, the most useful hours are late at night, after the evening rush.
+
 
 ## 5. Explore crashes by road, time, and cause
 
@@ -574,8 +639,20 @@ The data point to three things the Mississippi Office of Highway Safety (MOHS) c
 1.  **Be on the road before 5 p.m.** Fatal crashes rise through the afternoon and peak from 5 to 10 p.m. every year. Patrols scheduled for the evening should start before the peak, not during it.
 2.  **Focus drunk-driving checks on the Gulf Coast.** I-10 and US-90 have the most fatal crashes per mile and the highest share involving a drinking driver. Crashes there are also spread more across the day: only `r pct(min(coast_evening$evening_share))` to `r pct(max(coast_evening$evening_share))` happen from 5 to 10 p.m., compared with `r pct(ms_evening)` statewide. So coastal checks should not be limited to evenings.
 3.  **Treat US-49 and I-55 differently.** They have the most crashes in total, but spread over hundreds of miles, and drinking is less common there. They may call for broader measures along the corridor rather than targeted checkpoints.
+4.  **Schedule DUI patrols between 9 p.m. and 4 a.m.** Drinking driving is nearly 3 in 10 fatal crashes.
 
 These are starting points, not final answers. The numbers count crashes; they do not measure risk, because FARS does not record how much traffic each road carries. Several roads have fewer than 100 crashes, so small shifts can change their shares.
+
+
+## 7. Next steps for further analysis
+
+With more time and data, this work could be extended in five ways:
+
+- **Measure risk, not just counts.** FARS records crashes but not how many cars are on the road. Adding MDOT traffic counts by hour and road would show whether evening hours and coastal highways are riskier per mile driven, or simply busier.
+- **Add seat belt use.** The FARS person file records whether people killed were wearing a seat belt. This would show where belt enforcement could save the most lives.
+- **Cover all roads.** Crashes per mile are shown only for the 10 roads with the most crashes. Matching every state highway to its MDOT length would find short, high-risk roads this report misses.
+- **Look at rural response times.** FARS records when emergency services arrived. Comparing rural and urban counties would show whether slow response adds to deaths in some areas.
+- **Test what works.** Comparing crashes before and after past MOHS enforcement campaigns would show which efforts reduced deaths, and guide where to spend next.
 
 ## Data and methods
 
@@ -598,6 +675,8 @@ These are starting points, not final answers. The numbers count crashes; they do
 
 **Code.** The raw FARS files are too large to share here. `prep_data.R` turns them into the small files this page reads.
 
+
+
 ### AI use
 
 - I used Claude as a coding and writing assistant. All design choices and final decisions are mine. It helped me edit my writing to make it shorter and clearer, and helped me check FARS codes, such as which values mean "unknown."
@@ -610,5 +689,10 @@ These are starting points, not final answers. The numbers count crashes; they do
 
 - After peer review, Claude made the red bars in Figure 3 thicker. I did not use this, because readers still could not tell what red and dark gray meant. Instead, I combined total crashes and crashes per mile into one scatter plot with only US-90 and I-10 in red. Claude's first Figure 2 showed national data, which did not fit a Mississippi story, so I changed it to Mississippi only. I asked for a smoother animation and a longer pause at the end, and replaced the red background with color on the line itself. I also rewrote titles that read too casual for a policy audience, and added road names where Claude wrote only "Gulf Coast."
 
+**Examples of instructions I gave.**
+
+- "Combine total crashes and crashes per 100 miles into one chart, and mark US-90 and I-10 in red. Agree on the design before writing code."
+- "Draw the highways on the interactive map, not only the crash points, make sure the county borderline stay the same when click interactive box"
+- "Write the road names after 'Gulf Coast,' because some readers will not know where it is."
 
 ------------------------------------------------------------------------
