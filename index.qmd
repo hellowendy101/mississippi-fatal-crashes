@@ -676,6 +676,14 @@ With more time and data, this work could be extended in five ways:
 **Code.** The raw FARS files are too large to share here. `prep_data.R` turns them into the small files this page reads.
 
 
+### Changes after peer review
+
+- **Figure 3.** Reviewers found the red and dark gray bars unclear. I replaced the two bar charts with one scatter plot of total crashes and crashes per mile, with only US-90 and I-10 in red.
+- **Interactive map.** Reviewers noted that county and state outlines disappeared when a filter was checked. Outlines and highways are now drawn as a fixed layer, so they stay in place. I also added the highway network so readers can see where crashes happen.
+- **Figure 2.** The first version showed national data in figure 2. It now shows Mississippi only, as an animation that marks the 5 to 10 p.m. peak.
+- **New Figure 5.** I added crashes by hour and alcohol involvement, which shows that late-night crashes are twice as likely to involve alcohol and supports the timing of DUI enforcement.
+- **Titles and next steps.** I rewrote titles for a policy audience and added a next steps section.
+
 
 ### AI use
 
