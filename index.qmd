@@ -85,7 +85,7 @@ plot_usmap(data = state_rates, values = "rate_bin", color = "white") +
         panel.grid = element_blank(), legend.title.position = "top")
 ```
 
-Mississippi had **`r sprintf("%.1f", ms_rate)`** fatal crashes for every 100,000 residents in 2024, the highest of any state. 
+Mississippi had **`r sprintf("%.1f", ms_rate)`** fatal crashes for every 100,000 residents in 2024, the highest of any state.
 
 The rest of this page follows Mississippi: when its fatal crashes happen, on which roads, and why.
 
@@ -382,14 +382,16 @@ body, .crosstalk-input, .crosstalk-input label {
 ```
 ```{r}
 #| label: fig-alcohol-hours
-#| fig-cap: "Mississippi fatal crashes by hour of day and alcohol involvement, 2020-2024. The axis starts at 6 a.m. so the night hours sit together."
-#| fig-alt: "Bar chart of fatal crashes by hour from 6 a.m. to 5 a.m. Each bar shows crashes with a drinking driver in red and other crashes in gray. The red part is largest from 9 p.m. to 4 a.m."
+#| fig-cap: "Mississippi fatal crashes by hour of day and alcohol involvement, 2020-2024. The axis starts at 6 a.m. so the late-night hours sit together."
+#| fig-alt: "Bar chart of fatal crashes by hour from 6 a.m. to 5 a.m. Each bar shows crashes with a drinking driver in red and other crashes in gray. The red parts are tallest from 8 p.m. to 1 a.m., with the highest at midnight and 8 p.m."
 
-# ---- 1. Hour order and the night window ----
-# Start the axis at 6 a.m. so 9 p.m. to 4 a.m. sits together on the right.
-# Why: starting at midnight would split the night into two ends of the chart.
+# ---- 1. Hour order and the peak window ----
+# Start the axis at 6 a.m. so the late-night hours sit together on the right.
 hour_order <- c(6:23, 0:5)
-night      <- c(21:23, 0:3)   # 9 p.m. to 4 a.m. (7 hours)
+
+# 8 p.m. to 1 a.m.: the 5 hours in a row with the most alcohol-involved
+# crashes. Hour 0 is 12:00-12:59 a.m., so the window ends at 1 a.m.
+alc_peak <- c(20:23, 0)
 
 red  <- proj_col[["highlight"]]
 gray <- proj_col[["context_gray"]]
@@ -401,41 +403,47 @@ alc_hours <- known |>
   count(HOUR, drinking) |>
   mutate(
     HOUR = factor(HOUR, levels = hour_order),
-    # "No" listed first so it stacks on top; the red part sits on the
-    # baseline, which makes its height easy to compare across hours.
+    # "No" first so it stacks on top; the red part sits on the baseline,
+    # which makes its height easy to compare across hours.
     drinking = factor(drinking, levels = c("No", "Yes"),
                       labels = c("No drinking driver", "Drinking driver involved"))
   )
 
 # ---- 3. Numbers for the text below ----
-alc_night_rate <- mean(known$drinking[known$HOUR %in% night] == "Yes")   # alcohol share at night
-alc_day_rate   <- mean(known$drinking[!known$HOUR %in% night] == "Yes")  # alcohol share rest of day
-night_all      <- mean(known$HOUR %in% night)                             # night share of all crashes
-night_alc      <- mean(known$HOUR[known$drinking == "Yes"] %in% night)    # night share of alcohol crashes
+alc_only <- filter(known, drinking == "Yes")
 
-# Height of the tallest bar, used to place the bracket above the bars.
+# Share of all alcohol-involved crashes that fall in 8 p.m. to 1 a.m.
+peak_alc_share <- mean(alc_only$HOUR %in% alc_peak)
+
+# Share of crashes with a drinking driver, inside vs outside the window
+alc_peak_rate <- mean(known$drinking[known$HOUR %in% alc_peak] == "Yes")
+alc_rest_rate <- mean(known$drinking[!known$HOUR %in% alc_peak] == "Yes")
+
+# The 2 single hours with the most alcohol-involved crashes
+alc_top <- alc_only |> count(HOUR) |> slice_max(n, n = 2, with_ties = FALSE)
+
+# Height of the tallest bar, used to place the bracket.
 bar_top <- max(count(known, HOUR)$n)
 
 # ---- 4. Chart ----
 ggplot(alc_hours, aes(x = HOUR, y = n, fill = drinking)) +
   geom_col(width = 0.8) +
-  # Bracket over 9 p.m. to 4 a.m. (bar positions 16 to 22 in hour_order).
-  # Why: names the window the text talks about, without a background band.
-  annotate("segment", x = 15.6, xend = 22.4,
+  # Bracket over 8 p.m. to 1 a.m. (bar positions 15 to 19 in hour_order:
+  # 8 p.m. is the 15th bar, midnight is the 19th).
+  annotate("segment", x = 14.6, xend = 19.4,
            y = bar_top * 1.08, yend = bar_top * 1.08,
            color = red, linewidth = 0.6) +
-  annotate("text", x = 19, y = bar_top * 1.14, label = "9 p.m. to 4 a.m.",
+  annotate("text", x = 17, y = bar_top * 1.14, label = "8 p.m. to 1 a.m.",
            family = proj_font, fontface = "bold",
            size = proj_type$annotation / .pt, color = red) +
   scale_fill_manual(values = c("No drinking driver" = gray,
                                "Drinking driver involved" = red)) +
-  # Label every 3 hours, same style as Figure 2.
   scale_x_discrete(breaks = as.character(c(6, 9, 12, 15, 18, 21, 0, 3)),
                    labels = c("6 a.m.", "9 a.m.", "Noon", "3 p.m.",
                               "6 p.m.", "9 p.m.", "Midnight", "3 a.m.")) +
   scale_y_continuous(limits = c(0, bar_top * 1.2),
                      expand = expansion(mult = c(0, 0))) +
-  labs(title = "Late-night fatal crashes are twice as likely to involve alcohol",
+  labs(title    = "Alcohol-involved fatal crashes are most concentrated from 8 p.m. to 1 a.m.",
        subtitle = "Mississippi fatal crashes by hour of day, 2020-2024",
        x = NULL, y = "Fatal crashes", fill = NULL,
        caption  = "Source: NHTSA FARS 2020-2024. A crash counts as alcohol-involved if any driver had been drinking.") +
@@ -443,7 +451,8 @@ ggplot(alc_hours, aes(x = HOUR, y = n, fill = drinking)) +
   theme(legend.position = "top", legend.justification = "left")
 ```
 
-Alcohol follows a different clock than total crashes. @fig-hours shows that most fatal crashes happen in the early evening, but alcohol-involved crashes peak later. Between 9 p.m. and 4 a.m., `r pct(alc_night_rate)` of fatal crashes involved a drinking driver, about twice the rate during the rest of the day (`r pct(alc_day_rate)`). These 7 hours hold `r pct(night_all)` of all fatal crashes but `r pct(night_alc)` of alcohol-involved ones. For DUI enforcement, the most useful hours are late at night, after the evening rush.
+Alcohol-involved crashes follow the evening peak and run later into the night. @fig-hours shows that most fatal crashes happen from 5 to 10 p.m. Crashes with a drinking driver are most concentrated a little later: the 5 hours from 8 p.m. to 1 a.m. hold `r pct(peak_alc_share)` of all alcohol-involved fatal crashes. In these hours, `r pct(alc_peak_rate)` of fatal crashes involve a drinking driver, compared with `r pct(alc_rest_rate)` during the rest of the day. The deadliest single hours for drunk driving are `r tolower(hour_lab(alc_top$HOUR[1]))` and `r tolower(hour_lab(alc_top$HOUR[2]))`.
+
 
 
 ## 5. Explore crashes by road, time, and cause
@@ -623,25 +632,164 @@ build_map(red_routes = c("US-90", "I-10"),
           group      = "main")
 ```
 
+
+
 ## 6. Recommendations for the Mississippi Office of Highway Safety
 
-```{r}
-#| label: ending-numbers
-#| include: false
+Mississippi cannot patrol every road at every hour. The data point to two shifts, and to two roads where they should start.
 
-# Mississippi's own evening share, to compare with the coastal roads
-ms_evening <- mean(ms_crashes$HOUR[ms_crashes$HOUR != 99] %in% 17:21)
-coast_evening <- road_stats %>% filter(route %in% c("I-10", "US-90"))
+```{r}
+#| label: fig-plan
+#| fig-cap: "Recommended enforcement hours shown over Mississippi fatal crashes by hour, 2020-2024. Step 1: all fatal crashes (gray) and the patrol shift. Step 2: crashes with a drinking driver (red) are added, with the DUI check window."
+#| fig-alt: "Animation in two steps. First, gray bars of all fatal crashes by hour with a dark bar marking more patrols from before 5 p.m. to 10 p.m. Then red bars of crashes with a drinking driver grow at the bottom of each gray bar, and a red bar marks DUI checks from 8 p.m. to 1 a.m."
+
+# ---- 1. Bar data, same hour order as Figure 5 ----
+hour_order <- c(6:23, 0:5)
+
+red   <- proj_col[["highlight"]]
+gray  <- proj_col[["context_gray"]]
+muted <- proj_col[["text_muted"]]
+
+# known and alc_only come from the Figure 5 chunk above.
+# Real counts this time (no scaling), so the red part sits inside the
+# gray bar exactly as in Figure 5.
+plan_bars <- known |>
+  count(HOUR, name = "all") |>
+  left_join(alc_only |> count(HOUR, name = "alc"), by = "HOUR") |>
+  mutate(alc = coalesce(alc, 0L),
+         pos = match(HOUR, hour_order))   # 6 a.m. = 1, ... 5 a.m. = 24
+
+# ---- 2. Where the shift bars go ----
+# x: each bar sits at a whole number; its left edge is at -0.5.
+#   Patrols: middle of the 4 p.m. bar (11) = "before 5 p.m.",
+#            to the end of the 9 p.m. bar (16.5) = 10 p.m.
+#   DUI checks: start of the 8 p.m. bar (14.5) to the end of the midnight bar (19.5) = 1 a.m.
+# y: the two shifts overlap from 8 to 10 p.m., so they sit at different
+#    heights above the tallest crash bar (patrols on top).
+top <- max(plan_bars$all)
+patrol <- list(x = c(11, 16.5),   y = top * c(1.21, 1.26))
+dui    <- list(x = c(14.5, 19.5), y = top * c(1.05, 1.10))
+
+# ---- 3. One frame of the chart ----
+# grow = how tall the red bars are (0 = none, 1 = full height)
+# a_dui = how visible the DUI shift is (0 = hidden, 1 = fully shown)
+draw_plan <- function(grow, a_dui) {
+
+  # A shift bar, its label above it, and dashed lines down to the axis,
+  # so readers see exactly which hours it covers.
+  shift_layers <- function(s, col, label, a) {
+    list(
+      annotate("segment", x = s$x, xend = s$x, y = 0, yend = s$y[1],
+               linetype = "dashed", linewidth = 0.4, color = col, alpha = a),
+      annotate("rect", xmin = s$x[1], xmax = s$x[2],
+               ymin = s$y[1], ymax = s$y[2], fill = col, alpha = a),
+      annotate("text", x = s$x[1], y = s$y[2] + top * 0.04, hjust = 0,
+               label = label, family = proj_font, fontface = "bold",
+               size = proj_type$annotation / .pt, color = col, alpha = a)
+    )
+  }
+
+  ggplot(plan_bars) +
+    # Gray: all fatal crashes (always shown)
+    geom_col(aes(x = pos, y = all), width = 0.8, fill = gray) +
+    # Red: crashes with a drinking driver, drawn on top of the gray bars
+    # from the bottom up, the same look as Figure 5. They grow in step 2.
+    geom_col(aes(x = pos, y = alc * grow), width = 0.8, fill = red) +
+    # Patrol shift (always shown), then DUI shift (appears in step 2).
+    # DUI is drawn second so its bar sits over the patrol's dashed line.
+    shift_layers(patrol, muted, "More patrols", 1) +
+    shift_layers(dui, red, "DUI checks", a_dui) +
+    # Small key in the empty top-left corner
+    annotate("text", x = 0.8, y = top * 1.22, hjust = 0, family = proj_font,
+             size = proj_type$annotation / .pt, color = muted,
+             label = "Gray: all fatal crashes") +
+    annotate("text", x = 0.8, y = top * 1.12, hjust = 0, family = proj_font,
+             size = proj_type$annotation / .pt, color = red, alpha = a_dui,
+             label = "Red: with a drinking driver") +
+    scale_x_continuous(breaks = c(1, 4, 7, 10, 13, 16, 19, 22),
+                       labels = c("6 a.m.", "9 a.m.", "Noon", "3 p.m.",
+                                  "6 p.m.", "9 p.m.", "Midnight", "3 a.m."),
+                       limits = c(0.5, 24.5), expand = c(0, 0)) +
+    # Fixed y range so nothing jumps between frames.
+    scale_y_continuous(limits = c(0, top * 1.36), expand = c(0, 0),
+                       breaks = seq(0, 250, 50)) +
+    labs(title    = "Match enforcement hours to when fatal crashes happen",
+         subtitle = "Mississippi fatal crashes by hour of day, 2020-2024",
+         x = NULL, y = "Fatal crashes",
+         caption  = "Source: NHTSA FARS 2020-2024. A crash counts as alcohol-involved if any driver had been drinking.") +
+    theme_project() +
+    theme(panel.grid.minor = element_blank())
+}
+
+# ---- 4. Frames ----
+# Step 1 holds 3 s -> red bars grow and DUI appears (1 s) -> step 2 holds 4 s
+# -> red fades back out (0.6 s) -> loop.
+ease  <- function(u) (1 - cos(pi * u)) / 2       # slow start and end, smoother motion
+grow  <- ease(seq(0, 1, length.out = 10))        # 10 frames x 0.1 s = 1 s
+fade  <- seq(1, 0, length.out = 6)               # 0.6 s back to step 1
+
+plan_gif <- "fig-plan.gif"
+invisible(gifski::save_gif({
+  for (i in 1:30) print(draw_plan(0, 0))         # step 1: gray + patrols, 3 s
+  for (g in grow) print(draw_plan(g, g))         # red grows, DUI fades in
+  for (i in 1:40) print(draw_plan(1, 1))         # step 2: everything, 4 s
+  for (f in fade) print(draw_plan(f, f))         # back to step 1 for a smooth loop
+}, gif_file = plan_gif,
+   width = 990, height = 550, res = 110,
+   delay = 0.1,                                  # 10 frames per second
+   progress = FALSE))
+
+knitr::include_graphics(plan_gif)
 ```
 
-The data point to three things the Mississippi Office of Highway Safety (MOHS) could do with its enforcement and safety grants:
+```{r}
+# Card styles, built in R so the colors come from theme_project.R
+# and always match the chart above.
+htmltools::tags$style(htmltools::HTML(sprintf("
+.rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 1rem 0 2rem; }
+.rec-card { border: 1px solid #e3e3e3; border-radius: 12px; padding: 1rem 1.25rem; }
+.rec-head { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; color: %s; margin-bottom: 0.5rem; }
+.rec-head i { font-size: 1.4rem; }
+.rec-swatch { display: inline-block; width: 28px; height: 8px; border-radius: 4px; }
+.rec-card.patrol .rec-swatch { background: %s; }
+.rec-card.patrol i { color: %s; }
+.rec-card.dui .rec-swatch { background: %s; }
+.rec-card.dui i { color: %s; }
+.rec-action { display: block; font-size: 1.15rem; font-weight: 600; line-height: 1.4; margin-bottom: 0.75rem; }
+.rec-why { background: #f4f4f4; border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.92rem; color: %s; }
+.rec-why p { margin: 0; }
+", muted, muted, muted, red, red, muted)))
+```
 
-1.  **Be on the road before 5 p.m.** Fatal crashes rise through the afternoon and peak from 5 to 10 p.m. every year. Patrols scheduled for the evening should start before the peak, not during it.
-2.  **Focus drunk-driving checks on the Gulf Coast.** I-10 and US-90 have the most fatal crashes per mile and the highest share involving a drinking driver. Crashes there are also spread more across the day: only `r pct(min(coast_evening$evening_share))` to `r pct(max(coast_evening$evening_share))` happen from 5 to 10 p.m., compared with `r pct(ms_evening)` statewide. So coastal checks should not be limited to evenings.
-3.  **Treat US-49 and I-55 differently.** They have the most crashes in total, but spread over hundreds of miles, and drinking is less common there. They may call for broader measures along the corridor rather than targeted checkpoints.
-4.  **Schedule DUI patrols between 9 p.m. and 4 a.m.** Drinking driving is nearly 3 in 10 fatal crashes.
+:::: {.rec-grid}
 
-These are starting points, not final answers. The numbers count crashes; they do not measure risk, because FARS does not record how much traffic each road carries. Several roads have fewer than 100 crashes, so small shifts can change their shares.
+::: {.rec-card .patrol}
+[<i class="bi bi-car-front"></i> []{.rec-swatch} 1 · Patrols]{.rec-head}
+
+[Put more officers on the road from before 5 p.m. until 10 p.m.]{.rec-action}
+
+::: {.rec-why}
+**Why:** `r pct(ms_evening)` of fatal crashes happen from 5 to 10 p.m., and they start rising in the afternoon. Shifts should begin before the peak, not during it.
+:::
+:::
+
+::: {.rec-card .dui}
+[<i class="bi bi-cone-striped"></i> []{.rec-swatch} 2 · DUI checks]{.rec-head}
+
+[Run DUI checks from 8 p.m. to 1 a.m., starting on US-90 and I-10]{.rec-action}
+
+::: {.rec-why}
+**Why:** These 5 hours hold `r pct(peak_alc_share)` of alcohol-involved fatal crashes. US-90 and I-10 have the most fatal crashes per mile and the highest share involving a drinking driver.
+:::
+:::
+
+::::
+
+The two shifts overlap from 8 to 10 p.m., the most dangerous hours on Mississippi roads. These recommendations rest on when and where crashes happened, not on how risky each hour or road is per mile driven, because FARS does not record traffic volume. The next section describes how to close that gap.
+
+
+
+
 
 
 ## 7. Next steps for further analysis
@@ -681,7 +829,7 @@ With more time and data, this work could be extended in five ways:
 - **Figure 3.** Reviewers found the red and dark gray bars unclear. I replaced the two bar charts with one scatter plot of total crashes and crashes per mile, with only US-90 and I-10 in red.
 - **Interactive map.** Reviewers noted that county and state outlines disappeared when a filter was checked. Outlines and highways are now drawn as a fixed layer, so they stay in place. I also added the highway network so readers can see where crashes happen.
 - **Figure 2.** The first version showed national data in figure 2. It now shows Mississippi only, as an animation that marks the 5 to 10 p.m. peak.
-- **New Figure 5.** I added crashes by hour and alcohol involvement, which shows that late-night crashes are twice as likely to involve alcohol and supports the timing of DUI enforcement.
+- **New Figure 5.** I added crashes by hour and alcohol involvement, which shows that late-night crashes are twice as likely to involve alcohol and supports the timing of DUI enforcement. And I also changed the way to display recommendations. 
 - **Titles and next steps.** I rewrote titles for a policy audience and added a next steps section.
 
 

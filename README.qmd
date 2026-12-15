@@ -9,7 +9,7 @@ Mississippi has the highest fatal crash rate of any U.S. state. This project use
 - Mississippi had 23.0 fatal crashes per 100,000 residents in 2024, the highest of any state.
 - Nearly 3 in 10 fatal crashes happen between 5 and 10 p.m.
 - US-90 and I-10 on the Gulf Coast have the most fatal crashes per mile of road.
-- Between 9 p.m. and 4 a.m., fatal crashes are twice as likely to involve a drinking driver.
+- Alcohol-involved fatal crashes are most concentrated from 8 p.m. to 1 a.m.
 
 ## Files
 
